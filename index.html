@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#1f4f7a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="旬数計算">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <title>定期券 旬数計算</title>
+  <style>
+    :root{
+      --bg:#f4f6f8;--card:#fff;--text:#18212a;--muted:#65717d;
+      --line:#d8dee5;--accent:#1f4f7a;--soft:#e8f0f7;--danger:#b3261e
+    }
+    @media(prefers-color-scheme:dark){
+      :root{
+        --bg:#11161b;--card:#192027;--text:#edf2f7;--muted:#aab4bf;
+        --line:#35404a;--accent:#78b5ea;--soft:#20394e;--danger:#ffb4ab
+      }
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;
+      background:var(--bg);color:var(--text);line-height:1.55
+    }
+    main{width:min(760px,100%);margin:auto;padding:18px 14px calc(48px + env(safe-area-inset-bottom))}
+    h1{margin:4px 0 6px;font-size:clamp(24px,6vw,34px)}
+    .lead{margin:0 0 16px;color:var(--muted);font-size:14px}
+    .card{
+      background:var(--card);border:1px solid var(--line);border-radius:16px;
+      padding:16px;margin-top:14px;box-shadow:0 5px 18px rgba(0,0,0,.04)
+    }
+    .grid{display:grid;gap:13px}
+    @media(min-width:640px){.inputs,.summary{grid-template-columns:repeat(3,1fr)}}
+    label{display:grid;gap:6px;font-weight:700;font-size:14px}
+    input{
+      width:100%;min-height:46px;padding:9px 10px;border:1px solid var(--line);
+      border-radius:10px;background:var(--card);color:var(--text);font:inherit
+    }
+    button{
+      width:100%;min-height:48px;margin-top:14px;border:0;border-radius:12px;
+      background:var(--accent);color:#fff;font-size:17px;font-weight:800;cursor:pointer
+    }
+    button:active{transform:translateY(1px)}
+    .error{margin-top:12px;color:var(--danger);font-weight:700;display:none}
+    .summary{display:grid;gap:10px}
+    .metric{background:var(--soft);border-radius:12px;padding:12px}
+    .metric small{display:block;color:var(--muted);font-weight:700}
+    .metric strong{font-size:20px}
+    h2{margin:0 0 10px;font-size:20px}
+    .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+    table{border-collapse:collapse;width:100%;min-width:540px}
+    th,td{padding:10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+    th{background:var(--soft);font-size:13px}
+    tr:last-child td{border-bottom:0}
+    tr.current{outline:2px solid var(--accent);outline-offset:-2px;font-weight:800}
+    .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:var(--accent);color:#fff;font-size:12px}
+    .note{color:var(--muted);font-size:13px;margin:10px 0 0}
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+<main>
+  <h1>定期券 旬数計算</h1>
+  <p class="lead">申出日が何旬目に当たるか、定期期間内の旬を一覧表示します。</p>
+
+  <section class="card">
+    <div class="grid inputs">
+      <label>定期開始日<input id="startDate" type="date"></label>
+      <label>定期終了日<input id="endDate" type="date"></label>
+      <label>申出日<input id="requestDate" type="date"></label>
+    </div>
+    <button id="calculateButton" type="button">旬数を計算</button>
+    <div id="errorMessage" class="error" role="alert"></div>
+  </section>
+
+  <section id="resultSection" class="card hidden" aria-live="polite">
+    <div class="summary">
+      <div class="metric"><small>定期の期間</small><strong id="termResult">—</strong></div>
+      <div class="metric"><small>総旬数</small><strong id="totalJunResult">—</strong></div>
+      <div class="metric"><small>申出日の該当旬数</small><strong id="currentJunResult">—</strong></div>
+    </div>
+  </section>
+
+  <section id="listSection" class="card hidden">
+    <h2>旬数一覧</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>旬数</th><th>開始日</th><th>終了日</th><th>日数</th><th>申出日</th></tr></thead>
+        <tbody id="junTableBody"></tbody>
+      </table>
+    </div>
+    <p class="note">1箇月を3旬として、第1旬10日、第2旬10日、第3旬は次の月応当日の前日までとして計算します。</p>
+  </section>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+function parseDate(v){if(!v)return null;const [y,m,d]=v.split("-").map(Number);return new Date(y,m-1,d,12)}
+function clone(d){return new Date(d.getFullYear(),d.getMonth(),d.getDate(),12)}
+function addDays(d,n){const r=clone(d);r.setDate(r.getDate()+n);return r}
+function addMonths(d,n){
+  const i=d.getMonth()+n,y=d.getFullYear()+Math.floor(i/12),m=((i%12)+12)%12;
+  const last=new Date(y,m+1,0,12).getDate();
+  return new Date(y,m,Math.min(d.getDate(),last),12)
+}
+function cmp(a,b){return Math.sign(new Date(a.getFullYear(),a.getMonth(),a.getDate())-new Date(b.getFullYear(),b.getMonth(),b.getDate()))}
+function daysInc(a,b){return Math.floor((Date.UTC(b.getFullYear(),b.getMonth(),b.getDate())-Date.UTC(a.getFullYear(),a.getMonth(),a.getDate()))/86400000)+1}
+function fmt(d){return new Intl.DateTimeFormat("ja-JP",{year:"numeric",month:"2-digit",day:"2-digit"}).format(d)}
+function term(start,end){
+  for(const m of [1,3,6,12]) if(cmp(addDays(addMonths(start,m),-1),end)===0) return m+"箇月";
+  return daysInc(start,end)+"日間"
+}
+function periods(start,end){
+  const out=[];let month=0,no=1;
+  while(true){
+    const ms=addMonths(start,month);if(cmp(ms,end)>0)break;
+    let me=addDays(addMonths(start,month+1),-1);if(cmp(me,end)>0)me=clone(end);
+    const e1=cmp(addDays(ms,9),me)<=0?addDays(ms,9):clone(me);
+    out.push({no:no++,start:ms,end:e1});
+    const s2=addDays(e1,1);
+    if(cmp(s2,me)<=0){
+      const e2=cmp(addDays(s2,9),me)<=0?addDays(s2,9):clone(me);
+      out.push({no:no++,start:s2,end:e2});
+      const s3=addDays(e2,1);
+      if(cmp(s3,me)<=0)out.push({no:no++,start:s3,end:clone(me)});
+    }
+    month++;
+  }
+  return out;
+}
+function error(msg){
+  $("errorMessage").textContent=msg;
+  $("errorMessage").style.display="block";
+  $("resultSection").classList.add("hidden");
+  $("listSection").classList.add("hidden")
+}
+function calculate(){
+  $("errorMessage").style.display="none";
+  const s=parseDate($("startDate").value),e=parseDate($("endDate").value),r=parseDate($("requestDate").value);
+  if(!s||!e||!r)return error("3つの日付をすべて入力してください。");
+  if(cmp(e,s)<0)return error("定期終了日は、定期開始日以降にしてください。");
+
+  const ps=periods(s,e);
+  const cur=ps.find(p=>cmp(r,p.start)>=0&&cmp(r,p.end)<=0);
+
+  $("termResult").textContent=term(s,e)+"（"+fmt(s)+"〜"+fmt(e)+"）";
+  $("totalJunResult").textContent=ps.length+"旬";
+  $("currentJunResult").textContent=
+    cmp(r,s)<0?"使用開始前":cmp(r,e)>0?"有効期間終了後":cur?cur.no+"旬目":"判定不能";
+
+  const body=$("junTableBody");body.innerHTML="";
+  for(const p of ps){
+    const current=cur&&cur.no===p.no,tr=document.createElement("tr");
+    if(current)tr.className="current";
+    tr.innerHTML="<td>"+p.no+"旬目</td><td>"+fmt(p.start)+"</td><td>"+fmt(p.end)+
+      "</td><td>"+daysInc(p.start,p.end)+"日</td><td>"+
+      (current?'<span class="badge">該当</span>':"")+"</td>";
+    body.appendChild(tr)
+  }
+
+  $("resultSection").classList.remove("hidden");
+  $("listSection").classList.remove("hidden");
+}
+$("calculateButton").addEventListener("click",calculate);
+$("startDate").addEventListener("change",()=>{
+  const s=parseDate($("startDate").value);
+  if(s&&!$("endDate").value){
+    const e=addDays(addMonths(s,1),-1);
+    $("endDate").value=e.getFullYear()+"-"+String(e.getMonth()+1).padStart(2,"0")+"-"+String(e.getDate()).padStart(2,"0")
+  }
+});
+if("serviceWorker" in navigator){
+  window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+}
+</script>
+</body>
+</html>
